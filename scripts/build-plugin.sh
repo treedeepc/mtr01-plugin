@@ -2,7 +2,7 @@
 #
 # build-plugin.sh
 #
-# 文件职责：验证、构建并使用稳定身份签名独立官方协议插件 Bundle。
+# 文件职责：验证、构建及签名独立 MTR01 协议插件 Bundle，默认支持 ad-hoc。
 #
 
 set -euo pipefail
@@ -12,12 +12,13 @@ bundle_source="${LEEWAY_PLUGIN_BUNDLE_SOURCE:-${project_root}/bundle}"
 output_override="${LEEWAY_PLUGIN_BUNDLE_OUTPUT:-}"
 package="leeway-protocol-mtr01-plugin"
 validate_only=false
+local_test=false
 json_output=false
 action="validate"
 
 usage() {
     fail invalid_arguments 2 \
-        "Usage: $(basename "$0") [--validate-template] [--json]"
+        "Usage: $(basename "$0") [--validate-template] [--local] [--json]"
 }
 
 fail() {
@@ -49,6 +50,10 @@ while (($# > 0)); do
     case "$1" in
         --validate-template)
             validate_only=true
+            shift
+            ;;
+        --local)
+            local_test=true
             shift
             ;;
         --json)
@@ -310,15 +315,18 @@ if [[ "${validate_only}" == true ]]; then
 fi
 
 action="build"
+# 默认允许第三方插件临时签名；只有显式设置 Apple 身份时才要求钥匙串凭据。
 signing_identity="${LEEWAY_CODE_SIGN_IDENTITY:-}"
-if [[ -z "${signing_identity}" || "${signing_identity}" == "-" ]]; then
-    fail signing_identity_missing 4 "Stable code-signing identity is required."
-fi
-identities="$(
-    /usr/bin/security find-identity -v -p codesigning 2>/dev/null || true
-)"
-if ! /usr/bin/grep -Fq -- "${signing_identity}" <<<"${identities}"; then
-    fail signing_identity_missing 4 "Requested code-signing identity is unavailable."
+signing_adhoc=false
+if [[ "${local_test}" == true || -z "${signing_identity}" || "${signing_identity}" == "-" ]]; then
+    signing_adhoc=true
+    signing_arguments=(--force --sign - --timestamp=none)
+else
+    identities="$(/usr/bin/security find-identity -v -p codesigning 2>/dev/null || true)"
+    if ! /usr/bin/grep -Fq -- "${signing_identity}" <<<"${identities}"; then
+        fail signing_identity_missing 4 "Requested code-signing identity is unavailable."
+    fi
+    signing_arguments=(--force --sign "${signing_identity}" --options runtime --timestamp)
 fi
 
 if [[ ! -f "${project_root}/Cargo.lock" ]]; then
@@ -349,7 +357,10 @@ if [[ ! -f "${source_dylib}" ]]; then
     fail build_failed 4 "Built plugin dylib is missing."
 fi
 
-output_root="${output_override:-${project_root}/.build/protocol-plugins/${plugin_id}.leewayplugin}"
+stage_parent="${project_root}/.build/protocol-plugins"
+if [[ "${local_test}" == true ]]; then stage_parent="${stage_parent}/local"; fi
+# 验证变体固定使用专用输出路径，不受 --local 的目录切换影响。
+output_root="${output_override:-${stage_parent}/${plugin_id}.leewayplugin}"
 rm -rf "${output_root}"
 mkdir -p "${output_root}/Contents/MacOS"
 /usr/bin/ditto \
@@ -367,10 +378,7 @@ mkdir -p "${output_root}/Contents/MacOS"
 chmod 755 "${output_root}/Contents/MacOS/${library_basename}"
 
 if ! /usr/bin/codesign \
-    --force \
-    --sign "${signing_identity}" \
-    --options runtime \
-    --timestamp \
+    "${signing_arguments[@]}" \
     "${output_root}/Contents/MacOS/${library_basename}" \
     >/dev/null 2>&1
 then
@@ -409,10 +417,7 @@ jq \
 mv "${manifest_tmp}" "${output_root}/Contents/Resources/plugin.json"
 
 if ! /usr/bin/codesign \
-    --force \
-    --sign "${signing_identity}" \
-    --options runtime \
-    --timestamp \
+    "${signing_arguments[@]}" \
     "${output_root}" \
     >/dev/null 2>&1
 then
@@ -456,13 +461,28 @@ bundle_timestamp="$(
     /usr/bin/sed -n 's/^Timestamp=//p' <<<"${bundle_details}" |
         /usr/bin/head -n 1
 )"
-if [[ -z "${bundle_team_id}" || "${bundle_team_id}" == "not set" ||
-    "${library_team_id}" != "${bundle_team_id}" ]]
-then
-    fail signature_failed 4 "Plugin Bundle and dylib Team IDs do not match."
-fi
-if [[ -z "${bundle_timestamp}" || "${bundle_timestamp}" == "none" ]]; then
-    fail signature_failed 4 "Plugin Bundle signature has no secure timestamp."
+if [[ "${signing_adhoc}" == true ]]; then
+    bundle_signature="$(/usr/bin/sed -n 's/^Signature=//p' <<<"${bundle_details}")"
+    library_signature="$(/usr/bin/sed -n 's/^Signature=//p' <<<"${library_details}")"
+    if [[ "${bundle_signature}" != "adhoc" || "${library_signature}" != "adhoc" ||
+        ( -n "${bundle_team_id}" && "${bundle_team_id}" != "not set" ) ||
+        ( -n "${library_team_id}" && "${library_team_id}" != "not set" ) ]]; then
+        fail signature_failed 4 "Ad-hoc signature or Team ID is invalid."
+    fi
+else
+    # 独立 Apple 签名可以来自任意团队，但 Bundle 与 dylib 必须归属于同一发布者。
+    for signed_path in "${output_root}" "${output_root}/Contents/MacOS/${library_basename}"; do
+        if ! /usr/bin/codesign --verify --strict --test-requirement '=anchor apple generic' "${signed_path}" >/dev/null 2>&1; then
+            fail signature_failed 4 "Plugin Apple signing chain is invalid."
+        fi
+    done
+    if [[ -z "${bundle_team_id}" || "${bundle_team_id}" == "not set" ||
+        "${library_team_id}" != "${bundle_team_id}" ]]; then
+        fail signature_failed 4 "Plugin Bundle and dylib Team IDs do not match."
+    fi
+    if [[ -z "${bundle_timestamp}" || "${bundle_timestamp}" == "none" ]]; then
+        fail signature_failed 4 "Plugin Bundle signature has no secure timestamp."
+    fi
 fi
 
 if [[ "${json_output}" == true ]]; then
@@ -473,6 +493,8 @@ if [[ "${json_output}" == true ]]; then
         --argjson architectures "${architectures}" \
         --arg bundle_team "${bundle_team_id}" \
         --arg dylib_team "${library_team_id}" \
+        --argjson local_test "${local_test}" \
+        --argjson signing_adhoc "${signing_adhoc}" \
         '{
             schemaVersion: 1,
             ok: true,
@@ -482,15 +504,26 @@ if [[ "${json_output}" == true ]]; then
                 dylibPath: $dylib,
                 finalDylibSha256: $hash,
                 architectures: $architectures,
-                bundleTeamId: $bundle_team,
-                dylibTeamId: $dylib_team,
-                teamsMatch: ($bundle_team == $dylib_team),
+                bundleTeamId: (if $signing_adhoc then null else $bundle_team end),
+                dylibTeamId: (if $signing_adhoc then null else $dylib_team end),
+                teamsMatch: (if $signing_adhoc then false else $bundle_team == $dylib_team end),
                 codesignVerified: true,
-                codeResourcesVerified: true
+                codeResourcesVerified: true,
+                trustMode: "signed",
+                signatureMode: (if $signing_adhoc then "adhoc" else "apple" end),
+                localTest: $local_test,
+                publishable: ($signing_adhoc | not)
             },
-            warnings: []
+            warnings: (if $signing_adhoc then [{
+                code: "adhoc_manual_install_only",
+                message: "Manual installation only; not suitable for notarized App distribution."
+            }] else [] end)
         }'
 else
     printf 'Built plugin: %s\n' "${output_root}"
-    printf 'Team ID: %s\n' "${bundle_team_id}"
+    if [[ "${signing_adhoc}" == true ]]; then
+        printf '临时签名插件可在 Leeway Pro 手动安装，不可直接随 App 公证发行。\n'
+    else
+        printf '插件发布者 Team ID: %s\n' "${bundle_team_id}"
+    fi
 fi

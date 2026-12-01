@@ -20,7 +20,7 @@
 | `sdk/` | 当前 ABI v1 与 contracts 的独立源码快照 |
 | `bundle/` | 插件 manifest、协议、模拟场景和配置 |
 | `docs/PROTOCOL.md` | MTR01 V1.5.1 原始协议说明，构建时随插件打包 |
-| `scripts/build-plugin.sh` | 模板校验、Release 构建和稳定身份签名 |
+| `scripts/build-plugin.sh` | 模板校验、Release 构建、默认临时签名或指定 Apple 身份签名 |
 
 ## 测试
 
@@ -50,22 +50,36 @@ shasum -a 256 bundle/Contents/Resources/configuration.json
 再把新摘要写入 `bundle/Contents/Resources/plugin.json` 的对应字段，最后重新
 运行模板校验。
 
-## 签名构建
+## 插件构建与签名
 
-先通过本机钥匙串获取稳定签名身份：
-
-```bash
-security find-identity -v -p codesigning
-```
-
-然后显式传入身份：
+默认使用 ad-hoc 临时签名，**无需 Apple 开发者账号或 Leeway Team ID**：
 
 ```bash
-LEEWAY_CODE_SIGN_IDENTITY="Apple Development: ..." \
-  bash scripts/build-plugin.sh
+bash scripts/build-plugin.sh --json
 ```
 
-构建产物位于 `.build/protocol-plugins/com.leeway.mtr01.leewayplugin`。
+产物为 `.build/protocol-plugins/com.leeway.mtr01.leewayplugin`，可经用户批准在
+Leeway Pro 正式版或本机测试版中手动安装。输出的 `trustMode` 为 `signed`、
+`signatureMode` 为 `adhoc`，且 `publishable: false`；临时签名只保证
+文件完整性，**不能证明发布者身份**。
+
+如需将插件嵌入已公证的 App 公开发行，可使用自己的有效 Apple 开发者身份：
+
+```bash
+LEEWAY_CODE_SIGN_IDENTITY="Developer ID Application: ..." \
+  bash scripts/build-plugin.sh --json
+```
+
+构建器对 Bundle 与 dylib 做签名和完整性检查，同时更新资源哈希、架构列表
+和原始协议文档的摘要；Apple 签名必须具有受信链、签名时间戳和一致的发布团队。
+
+兼容 `--local` 参数：仍采用 ad-hoc 签名，仅将输出改为
+`.build/protocol-plugins/local/com.leeway.mtr01.leewayplugin`，不写特殊标记。
+验证变体使用 `bash scripts/build-verification-plugin.sh --json`，默认输出到
+`.build/verification/`，不会覆盖正常插件。
+
+所有插件在安装时还会检查包结构、SHA-256、依赖和 ABI；独立宿主提供
+故障隔离但并不是完整权限沙箱。只安装可信来源的原生插件。
 
 ## 清理
 

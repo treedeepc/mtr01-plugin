@@ -3,7 +3,7 @@
 #  build-verification-plugin.sh
 #  scripts
 #
-#  文件职责：生成不修改源 Bundle 的 MTR01 端到端验证变体并复用正式签名逻辑。
+#  文件职责：生成不修改源 Bundle 的 MTR01 验证变体并复用统一签名逻辑。
 #
 
 set -euo pipefail
@@ -13,12 +13,6 @@ source_bundle="${project_root}/bundle"
 build_root="${project_root}/.build"
 verification_source="${build_root}/verification-source"
 verification_output="${build_root}/verification/com.leeway.mtr01.leewayplugin"
-required_identity="${LEEWAY_CODE_SIGN_IDENTITY:-}"
-
-if [[ -z "${required_identity}" || "${required_identity}" == "-" ]]; then
-    printf 'Stable code-signing identity is required.\n' >&2
-    exit 4
-fi
 if [[ ! -d "${source_bundle}" ]]; then
     printf 'Source plugin Bundle is missing.\n' >&2
     exit 4

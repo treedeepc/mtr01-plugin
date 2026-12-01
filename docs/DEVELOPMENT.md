@@ -85,8 +85,20 @@ Runtime 收到匹配配置后会更新活动模拟器场景、立即刷新设备
 - 新增 unsafe 块必须带中文 `SAFETY` 说明并单独评审。
 - 插件不得打开 socket、串口、文件、窗口或 Runtime 管理能力。
 
-## 签名与 Team ID
+## 签名与安装
 
-正式 Bundle 和 dylib 必须使用同一稳定 Apple Development Team ID。构建脚本会
-拒绝 ad-hoc、缺失身份、Team ID 不一致、签名校验失败或 CodeResources 未封装
-dylib 的产物。构建命令不得把签名身份写入项目文件、日志或 Git 历史。
+插件与新建插件模板使用相同签名策略：`bash scripts/build-plugin.sh` 默认以
+ad-hoc 临时签名封装 Bundle 和 dylib，不要求同 Leeway Team ID，可由用户
+批准后手动安装。构建脚本继续严格验证 CodeResources、资源 SHA-256、
+架构、签名和依赖；宿主加载时还验证 ABI 与包结构。
+
+如需要嵌入已公证 App 发布，使用
+`LEEWAY_CODE_SIGN_IDENTITY="Developer ID Application: ..."` 指定有效 Apple
+签名身份。Bundle 与 dylib 使用同一签名团队并校验可信证书链和时间戳。
+
+`--local` 仅隔离构建产物输出目录，不启用单独的 Runtime 信任策略，
+不写本机专用标记。验证变体通过
+`scripts/build-verification-plugin.sh` 使用相同签名策略及独立输出路径。
+
+ad-hoc 签名不证明发布者身份；原生插件仍以宿主用户权限运行。
+禁止将签名凭据、秘密或本机构建产物写入 Git。
