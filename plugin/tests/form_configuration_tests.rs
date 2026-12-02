@@ -1,4 +1,4 @@
-// 文件职责：验证 CMAC Form 的真实协议效果、旧配置兼容、严格输入和 UI 能力边界。
+// 文件职责：验证 CMAC Form 的真实协议效果、唯一配置来源、严格输入和 UI 能力边界。
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -81,24 +81,27 @@ fn form_only_creates_an_adapter_with_the_actual_hex_key() {
 }
 
 #[test]
-fn form_key_takes_priority_and_an_empty_form_keeps_legacy_compatibility() {
-    for (form_value, expected) in [
-        (Some(json!({"cmacKey":hex::encode(FORM_KEY)})), FORM_KEY),
-        (Some(json!({})), LEGACY_KEY),
-        (None, LEGACY_KEY),
+fn legacy_key_is_rejected_even_when_a_form_key_is_present() {
+    for form_value in [
+        Some(json!({"cmacKey":hex::encode(FORM_KEY)})),
+        Some(json!({})),
+        None,
     ] {
-        let handler = Mtr01PluginHandler::new();
         let mut config = BTreeMap::from([("cmacKey".into(), bytes(&LEGACY_KEY))]);
         if let Some(value) = form_value {
             config.insert("__leeway_form_v1".into(), form(value));
         }
-        let response = create(&handler, config);
-        assert_protocol_key(&handler, response, expected);
+        let response = create(&Mtr01PluginHandler::new(), config);
+        assert!(!response.ok);
+        assert_eq!(
+            response.error.expect("error").code,
+            PluginWireErrorCode::ConfigurationInvalid
+        );
     }
 }
 
 #[test]
-fn a_real_key_is_still_required_when_both_configuration_channels_are_empty() {
+fn a_real_form_key_is_required_when_configuration_is_empty() {
     for config in [
         BTreeMap::new(),
         BTreeMap::from([("__leeway_form_v1".into(), form(json!({})))]),
@@ -113,7 +116,7 @@ fn a_real_key_is_still_required_when_both_configuration_channels_are_empty() {
 }
 
 #[test]
-fn invalid_form_data_never_falls_back_to_a_valid_legacy_key_or_echoes_input() {
+fn invalid_form_data_is_rejected_without_echoing_input() {
     let valid = hex::encode(FORM_KEY);
     for document in [
         json!({"cmacKey":""}),
@@ -130,10 +133,10 @@ fn invalid_form_data_never_falls_back_to_a_valid_legacy_key_or_echoes_input() {
         let request = PluginHostRequest::Create {
             id: 1,
             abi_version: 1,
-            config: PluginConfigurationInput::from_values(BTreeMap::from([
-                ("cmacKey".into(), bytes(&LEGACY_KEY)),
-                ("__leeway_form_v1".into(), form(document)),
-            ])),
+            config: PluginConfigurationInput::from_values(BTreeMap::from([(
+                "__leeway_form_v1".into(),
+                form(document),
+            )])),
         };
         assert!(!format!("{request:?}").contains("private-input-marker"));
         let response = handler.handle(&request).expect("response");
@@ -172,7 +175,10 @@ fn malformed_wire_unknown_fields_and_oversized_form_are_rejected() {
     let response = create(
         &Mtr01PluginHandler::new(),
         BTreeMap::from([
-            ("cmacKey".into(), bytes(&LEGACY_KEY)),
+            (
+                "__leeway_form_v1".into(),
+                form(json!({"cmacKey":hex::encode(FORM_KEY)})),
+            ),
             ("unrecognized".into(), bytes(&[0])),
         ]),
     );
@@ -183,7 +189,7 @@ fn malformed_wire_unknown_fields_and_oversized_form_are_rejected() {
 }
 
 #[test]
-fn signed_ui_matches_the_only_consumed_form_field_and_keeps_legacy_configuration_optional() {
+fn signed_ui_requires_the_only_consumed_form_field_and_has_no_legacy_fields() {
     let ui: Value =
         serde_json::from_str(include_str!("../../bundle/Contents/Resources/ui.json")).expect("UI");
     PluginUiDefinition::validate(ui.clone(), &BTreeSet::new()).expect("UI without manual actions");
@@ -192,7 +198,7 @@ fn signed_ui_matches_the_only_consumed_form_field_and_keeps_legacy_configuration
         json!({"type":"form","formRef":"configForm"})
     );
     let definition = PluginFormDefinition::parse(ui["configForm"].clone()).expect("Form");
-    assert!(definition.validate(&json!({})).is_empty());
+    assert!(!definition.validate(&json!({})).is_empty());
     assert!(
         definition
             .validate(&json!({"cmacKey":hex::encode(FORM_KEY)}))
@@ -204,16 +210,22 @@ fn signed_ui_matches_the_only_consumed_form_field_and_keeps_legacy_configuration
         definition.public_values(&json!({"cmacKey":hex::encode(FORM_KEY)}))["cmacKey"],
         json!({"$secret":"/cmacKey"})
     );
-    let legacy: PluginConfigurationSchema = serde_json::from_str(include_str!(
+    let configuration: PluginConfigurationSchema = serde_json::from_str(include_str!(
         "../../bundle/Contents/Resources/configuration.json"
     ))
-    .expect("legacy schema");
-    assert_eq!(legacy.fields.len(), 1);
-    assert!(!legacy.fields[0].required);
+    .expect("configuration schema");
+    assert!(configuration.fields.is_empty());
+    assert_eq!(definition.fields()[0]["label"], "AES-CMAC 密钥");
+    assert!(
+        !definition.fields()[0]["help"]["fallback"]
+            .as_str()
+            .expect("help")
+            .contains("Enter")
+    );
     let manifest: PluginManifest =
         serde_json::from_str(include_str!("../../bundle/Contents/Resources/plugin.json"))
             .expect("manifest");
-    assert_eq!(manifest.version, "1.0.2");
+    assert_eq!(manifest.version, "1.0.3");
     assert_eq!(
         manifest.ui_file.as_deref(),
         Some("Contents/Resources/ui.json")

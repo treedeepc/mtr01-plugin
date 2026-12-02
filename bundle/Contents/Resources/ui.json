@@ -17,17 +17,20 @@
           "maxLength": 32,
           "pattern": "^[0-9a-fA-F]{32}$"
         }
-      }
+      },
+      "required": [
+        "cmacKey"
+      ]
     },
     "fields": [
       {
         "path": "/cmacKey",
         "component": "password",
         "secret": true,
-        "label": "AES-CMAC key",
+        "label": "AES-CMAC 密钥",
         "help": {
           "key": "plugin.mtr01.cmac_key_help",
-          "fallback": "输入 32 位十六进制密钥；空白保留现有值。清除本表单密钥会回退到旧版配置中的密钥，不会删除旧密钥。 / Enter a 32-digit hex key. Blank keeps the current key. Clearing this Form value falls back to the legacy key without deleting it."
+          "fallback": "请输入 32 位十六进制密钥（16 字节）。已有密钥时，留空会保留现有值；更换密钥后点击保存。"
         }
       }
     ],

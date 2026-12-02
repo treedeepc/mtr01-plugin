@@ -46,8 +46,10 @@ fn create(handler: &Mtr01PluginHandler, key: [u8; 16]) -> u64 {
             id: 1,
             abi_version: 1,
             config: PluginConfigurationInput::from_values(BTreeMap::from([(
-                "cmacKey".into(),
-                bytes_value(key.as_slice()),
+                "__leeway_form_v1".into(),
+                bytes_value(
+                    &serde_json::to_vec(&json!({"cmacKey":hex::encode(key)})).expect("Form JSON"),
+                ),
             )])),
         })
         .expect("create response");
@@ -119,8 +121,11 @@ fn creates_instance_requires_16_byte_key_and_redacts_debug() {
             id: 2,
             abi_version: 1,
             config: PluginConfigurationInput::from_values(BTreeMap::from([(
-                "cmacKey".into(),
-                bytes_value(&[0; 15]),
+                "__leeway_form_v1".into(),
+                bytes_value(
+                    &serde_json::to_vec(&json!({"cmacKey":hex::encode([0; 15])}))
+                        .expect("Form JSON"),
+                ),
             )])),
         })
         .expect("response");
@@ -507,7 +512,7 @@ fn rejects_wrong_abi_and_unknown_handle_as_recoverable_errors() {
 fn example_bundle_metadata_matches_runtime_contract() {
     let manifest: Value = serde_json::from_str(BUNDLE_MANIFEST).expect("manifest JSON");
     assert_eq!(manifest["pluginId"], "com.leeway.mtr01");
-    assert_eq!(manifest["version"], "1.0.2");
+    assert_eq!(manifest["version"], "1.0.3");
     assert_eq!(manifest["abiVersion"], 1);
     assert_eq!(manifest["protocolId"], "mtr01-protocol");
     assert_eq!(manifest["protocolVersion"], "1.5.1");
@@ -651,14 +656,5 @@ fn example_bundle_metadata_matches_runtime_contract() {
     let configuration: Value =
         serde_json::from_str(BUNDLE_CONFIGURATION).expect("configuration JSON");
     assert_eq!(configuration["schemaVersion"], 1);
-    assert_eq!(configuration["fields"][0]["id"], "cmacKey");
-    assert_eq!(configuration["fields"][0]["type"], "secretBytes");
-    assert_eq!(configuration["fields"][0]["encoding"], "hex");
-    assert_eq!(configuration["fields"][0]["length"], 16);
-    assert_eq!(configuration["fields"][0]["required"], false);
-    assert_eq!(configuration["fields"][0]["label"], "AES-CMAC key");
-    assert_eq!(
-        configuration["fields"][0]["localizedLabels"]["zh-Hans"],
-        "AES-CMAC 密钥"
-    );
+    assert_eq!(configuration["fields"], json!([]));
 }

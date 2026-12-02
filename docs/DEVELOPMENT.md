@@ -40,24 +40,24 @@
 
 ## 配置模型
 
-1.0.2 同步 UI/Form contracts SDK，保留现有 ABI v1。SDK 新增的原生模拟操作和
+1.0.3 同步 UI/Form contracts SDK，保留现有 ABI v1。SDK 新增的原生模拟操作和
 `formOptions` 属于可选能力；MTR01 没有声明它们，处理器明确返回受控的
 `InvalidRequest`，不伪造动作或选项。
 
-`configuration.json` 保留可缺省的旧 `cmacKey` 字段：`secretBytes/hex`、
-固定 16 字节，由宿主在调用前解码为 wire Base64。
-`ui.json` 的 Form 只声明同样的实际 CMAC 密钥，用 `password` 控件接收严格的
-32 位十六进制字符串；秘密不含默认值、枚举或显示条件。
+`configuration.json` 的 `fields` 为空，旧版秘密字段不再作为配置输入。
+`ui.json` 的 Form 是唯一配置来源，使用 `password` 控件接收必填的
+32 位十六进制 CMAC 密钥；秘密不含默认值、枚举或显示条件。
 
 宿主将已保存 Form 的 **values 对象本身** 编码为 UTF-8 JSON，再作为
 `__leeway_form_v1` 的 `PluginWireValue::Bytes` 传入。它不是公开占位对象，
 也不包含草稿 ID、修订或 `secretChanges`。处理器通过
-`plugin/src/configuration.rs` 验证该对象、拒绝未知属性，优先使用其密钥；
-Form 缺省密钥时才回退到旧 `cmacKey`。两者都不存在时仍返回
-`ConfigurationRequired`；无效 Form 不得静默回退。解析后的 JSON、字节和临时
-密钥副本会清零，错误与 Debug 输出不包含输入内容。
+`plugin/src/configuration.rs` 验证该对象，拒绝未知属性及旧版顶层 `cmacKey`。
+缺少 Form 密钥时返回 `ConfigurationRequired`，格式错误返回
+`ConfigurationInvalid`。解析后的 JSON、字节和临时密钥副本会清零，错误与
+Debug 输出不包含输入内容。
 
-清除 Form 密钥并成功保存后可能回退到旧密钥；这不等于删除旧配置中的密钥。
+已有 Form 密钥的密码框留空会保留该值；清除必填密钥后必须输入新的有效
+密钥才能保存。旧版配置不会作为回退来源，也不会被自动迁移或删除。
 真实密钥不得写入日志、文档或测试夹具，测试只使用人工固定字节。
 
 Form 使用 `savePolicy: explicit` 与 `applyPolicy: immediate`；已有活动会话时

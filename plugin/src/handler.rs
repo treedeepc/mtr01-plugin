@@ -125,7 +125,7 @@ impl Mtr01PluginHandler {
                 return configured_failure(
                     id,
                     PluginWireErrorCode::ConfigurationRequired,
-                    "$.config.cmacKey",
+                    "$.config.__leeway_form_v1.cmacKey",
                 );
             }
             Err(ConfigurationError::Invalid) => {

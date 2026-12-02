@@ -215,12 +215,7 @@ add_check scenario_definition "Scenario definition is valid."
 if ! jq -e '
     .schemaVersion == 1
     and (.fields | type) == "array"
-    and (.fields | length) == 1
-    and .fields[0].id == "cmacKey"
-    and .fields[0].type == "secretBytes"
-    and .fields[0].encoding == "hex"
-    and .fields[0].length == 16
-    and .fields[0].required == false
+    and (.fields | length) == 0
 ' "${bundle_source}/Contents/Resources/configuration.json" \
     >/dev/null 2>&1
 then
@@ -244,7 +239,7 @@ if [[ -L "${bundle_source}/Contents/Resources/ui.json" ]] ||
         and .configForm.dataSchema.properties.cmacKey.minLength == 32
         and .configForm.dataSchema.properties.cmacKey.maxLength == 32
         and .configForm.dataSchema.properties.cmacKey.pattern == "^[0-9a-fA-F]{32}$"
-        and ((.configForm.dataSchema.required // []) | length) == 0
+        and .configForm.dataSchema.required == ["cmacKey"]
         and (.configForm.fields | length) == 1
         and .configForm.fields[0].path == "/cmacKey"
         and .configForm.fields[0].component == "password"

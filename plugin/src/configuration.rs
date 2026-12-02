@@ -1,4 +1,4 @@
-// 文件职责：解析真实 CMAC 配置，兼容旧秘密输入并清理临时秘密副本。
+// 文件职责：从唯一的 Form 配置解析真实 CMAC 密钥并清理临时秘密副本。
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -9,7 +9,7 @@ use leeway_protocol_plugin_contracts::{PluginFormDefinition, PluginWireValue};
 use serde_json::Value;
 use zeroize::{Zeroize, Zeroizing};
 
-const LEGACY_KEY: &str = "cmacKey";
+const KEY_FIELD: &str = "cmacKey";
 const FORM_KEY: &str = "__leeway_form_v1";
 const MAX_FORM_BYTES: usize = 2_048;
 
@@ -18,45 +18,18 @@ pub(crate) enum ConfigurationError {
     Invalid,
 }
 
-/// 新 Form 值优先，缺省回退旧秘密；格式错误不能静默回退而忽略用户的新输入。
+/// 只消费已保存的 Form 密钥，缺失或无效配置不得回退到其它秘密来源。
 pub(crate) fn cmac_key(
     values: &BTreeMap<String, PluginWireValue>,
 ) -> Result<Zeroizing<[u8; 16]>, ConfigurationError> {
-    if values
-        .keys()
-        .any(|key| !matches!(key.as_str(), LEGACY_KEY | FORM_KEY))
-    {
+    if values.keys().any(|key| key != FORM_KEY) {
         return Err(ConfigurationError::Invalid);
     }
-    if let Some(form) = values.get(FORM_KEY)
-        && let Some(key) = form_key(form)?
-    {
-        return Ok(key);
-    }
-    let Some(PluginWireValue::Bytes { base64 }) = values.get(LEGACY_KEY) else {
-        return Err(if values.contains_key(LEGACY_KEY) {
-            ConfigurationError::Invalid
-        } else {
-            ConfigurationError::Required
-        });
-    };
-    if base64.len() > 24 {
-        return Err(ConfigurationError::Invalid);
-    }
-    let bytes = Zeroizing::new(
-        STANDARD
-            .decode(base64)
-            .map_err(|_| ConfigurationError::Invalid)?,
-    );
-    if bytes.len() != 16 {
-        return Err(ConfigurationError::Invalid);
-    }
-    let mut key = Zeroizing::new([0; 16]);
-    key.copy_from_slice(&bytes);
-    Ok(key)
+    let form = values.get(FORM_KEY).ok_or(ConfigurationError::Required)?;
+    form_key(form)
 }
 
-fn form_key(value: &PluginWireValue) -> Result<Option<Zeroizing<[u8; 16]>>, ConfigurationError> {
+fn form_key(value: &PluginWireValue) -> Result<Zeroizing<[u8; 16]>, ConfigurationError> {
     let PluginWireValue::Bytes { base64 } = value else {
         return Err(ConfigurationError::Invalid);
     };
@@ -74,17 +47,20 @@ fn form_key(value: &PluginWireValue) -> Result<Option<Zeroizing<[u8; 16]>>, Conf
     let mut document: Value =
         serde_json::from_slice(&bytes).map_err(|_| ConfigurationError::Invalid)?;
     let result = (|| {
+        if document.as_object().is_some_and(|object| object.is_empty()) {
+            return Err(ConfigurationError::Required);
+        }
         let definition = form_definition().ok_or(ConfigurationError::Invalid)?;
         if !definition.validate(&document).is_empty() {
             return Err(ConfigurationError::Invalid);
         }
-        let Some(text) = document.get(LEGACY_KEY) else {
-            return Ok(None);
-        };
-        let text = text.as_str().ok_or(ConfigurationError::Invalid)?;
+        let text = document
+            .get(KEY_FIELD)
+            .and_then(Value::as_str)
+            .ok_or(ConfigurationError::Invalid)?;
         let mut key = Zeroizing::new([0; 16]);
         hex::decode_to_slice(text, &mut key[..]).map_err(|_| ConfigurationError::Invalid)?;
-        Ok(Some(key))
+        Ok(key)
     })();
     clear_json(&mut document);
     result

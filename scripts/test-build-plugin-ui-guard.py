@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""文件职责：验证 MTR01 UI 路径、哈希、语义和旧配置兼容性构建门禁，不启动 Cargo。"""
+"""文件职责：验证 MTR01 UI 路径、哈希、语义和唯一配置来源构建门禁，不启动 Cargo。"""
 
 import hashlib
 import json
@@ -51,7 +51,7 @@ with tempfile.TemporaryDirectory(prefix="mtr01-ui-guard-") as temporary:
     environment.pop("LEEWAY_PLUGIN_BUNDLE_OUTPUT", None)
     cases = [
         "baseline", "changed_hash", "missing_ui", "missing_hash", "outside_path",
-        "synthetic_action", "weak_key_pattern", "symlink_ui", "legacy_required",
+        "synthetic_action", "weak_key_pattern", "symlink_ui", "legacy_field", "missing_required_key",
     ]
     for case in cases:
         bundle = root / case
@@ -78,9 +78,14 @@ with tempfile.TemporaryDirectory(prefix="mtr01-ui-guard-") as temporary:
         elif case == "symlink_ui":
             ui.unlink()
             ui.symlink_to(REPO / "bundle/Contents/Resources/ui.json")
-        elif case == "legacy_required":
-            change_json(resources / "configuration.json", lambda value: value["fields"][0].update(required=True))
+        elif case == "legacy_field":
+            change_json(resources / "configuration.json", lambda value: value["fields"].append({
+                "id": "cmacKey", "type": "secretBytes", "encoding": "hex", "length": 16, "required": False,
+            }))
             refresh_hash(bundle, "configuration.json", "configurationSha256")
+        elif case == "missing_required_key":
+            change_json(ui, lambda value: value["configForm"]["dataSchema"].pop("required"))
+            refresh_hash(bundle, "ui.json", "uiSha256")
         completed = subprocess.run(
             ["bash", str(BUILDER), "--validate-template", "--json"],
             env=dict(environment, LEEWAY_PLUGIN_BUNDLE_SOURCE=str(bundle)),
