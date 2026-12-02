@@ -22,7 +22,7 @@
 5. `bundle/Contents/Resources/scenario.json`；
 6. 最后更新 manifest 资源摘要。
 
-## ABI v1 八个操作
+## ABI v1 基础八个操作
 
 处理器必须实现：
 
@@ -40,9 +40,29 @@
 
 ## 配置模型
 
-`configuration.json` 声明必需的 16 字节 `cmacKey`。秘密只能以固定长度
-`secretBytes/hex` 输入，由宿主在调用前解码为 wire Base64。不要在日志、错误或
-测试夹具中记录秘密。
+1.0.2 同步 UI/Form contracts SDK，保留现有 ABI v1。SDK 新增的原生模拟操作和
+`formOptions` 属于可选能力；MTR01 没有声明它们，处理器明确返回受控的
+`InvalidRequest`，不伪造动作或选项。
+
+`configuration.json` 保留可缺省的旧 `cmacKey` 字段：`secretBytes/hex`、
+固定 16 字节，由宿主在调用前解码为 wire Base64。
+`ui.json` 的 Form 只声明同样的实际 CMAC 密钥，用 `password` 控件接收严格的
+32 位十六进制字符串；秘密不含默认值、枚举或显示条件。
+
+宿主将已保存 Form 的 **values 对象本身** 编码为 UTF-8 JSON，再作为
+`__leeway_form_v1` 的 `PluginWireValue::Bytes` 传入。它不是公开占位对象，
+也不包含草稿 ID、修订或 `secretChanges`。处理器通过
+`plugin/src/configuration.rs` 验证该对象、拒绝未知属性，优先使用其密钥；
+Form 缺省密钥时才回退到旧 `cmacKey`。两者都不存在时仍返回
+`ConfigurationRequired`；无效 Form 不得静默回退。解析后的 JSON、字节和临时
+密钥副本会清零，错误与 Debug 输出不包含输入内容。
+
+清除 Form 密钥并成功保存后可能回退到旧密钥；这不等于删除旧配置中的密钥。
+真实密钥不得写入日志、文档或测试夹具，测试只使用人工固定字节。
+
+Form 使用 `savePolicy: explicit` 与 `applyPolicy: immediate`；已有活动会话时
+由宿主拒绝切换配置。设备的 26 个场景字段和 BMS 集合继续使用原有
+`editableFields/editableCollections`，不复制为处理器未消费的 Form 字段。
 
 ## 原始协议文档
 
@@ -90,7 +110,9 @@ Runtime 收到匹配配置后会更新活动模拟器场景、立即刷新设备
 插件与新建插件模板使用相同签名策略：`bash scripts/build-plugin.sh` 默认以
 ad-hoc 临时签名封装 Bundle 和 dylib，不要求同 Leeway Team ID，可由用户
 批准后手动安装。构建脚本继续严格验证 CodeResources、资源 SHA-256、
-架构、签名和依赖；宿主加载时还验证 ABI 与包结构。
+架构、签名和依赖；UI 额外要求 manifest 的 `uiFile/uiSha256` 成对存在、
+实际文件哈希一致，并在 CodeResources 中具有不可省略的 SHA-256 seal。
+宿主加载时还验证 ABI 与包结构及 UI 语义。
 
 如需要嵌入已公证 App 发布，使用
 `LEEWAY_CODE_SIGN_IDENTITY="Developer ID Application: ..."` 指定有效 Apple

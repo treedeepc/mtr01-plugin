@@ -12,7 +12,10 @@ use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::{PluginConfigurationInput, PluginContractError};
+use crate::{
+    MAX_SIMULATION_OUTPUT_BYTES, MAX_SIMULATION_OUTPUT_FRAMES, PluginConfigurationInput,
+    PluginContractError, PluginSimulationEvent,
+};
 
 /// 协议字段的封闭 wire 值。
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -58,6 +61,8 @@ pub enum PluginWireValue {
 /// 插件宿主操作。
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PluginOperation {
+    /// 查询插件声明的只读选项，不持有设备会话句柄。
+    FormOptions,
     /// 获取协议定义摘要。
     Describe,
     /// 创建协议实例。
@@ -74,11 +79,16 @@ pub enum PluginOperation {
     StreamPush,
     /// 销毁流式解码器。
     StreamDestroy,
+    /// 从已配置实例派生独立设备模拟会话。
+    SimulationCreate,
+    /// 向独立设备模拟会话提交生命周期、完整输入或本地动作。
+    SimulationEvent,
 }
 
 impl PluginOperation {
-    /// 全部八个 v1 操作。
-    pub const ALL: [Self; 8] = [
+    /// v1 基础操作与显式启用的模拟扩展操作。
+    pub const ALL: [Self; 11] = [
+        Self::FormOptions,
         Self::Describe,
         Self::Create,
         Self::Destroy,
@@ -87,12 +97,15 @@ impl PluginOperation {
         Self::StreamCreate,
         Self::StreamPush,
         Self::StreamDestroy,
+        Self::SimulationCreate,
+        Self::SimulationEvent,
     ];
 
     /// 返回稳定 JSON 操作名。
     #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::FormOptions => "formOptions",
             Self::Describe => "describe",
             Self::Create => "create",
             Self::Destroy => "destroy",
@@ -101,6 +114,8 @@ impl PluginOperation {
             Self::StreamCreate => "streamCreate",
             Self::StreamPush => "streamPush",
             Self::StreamDestroy => "streamDestroy",
+            Self::SimulationCreate => "simulationCreate",
+            Self::SimulationEvent => "simulationEvent",
         }
     }
 }
@@ -114,6 +129,37 @@ impl PluginOperation {
     deny_unknown_fields
 )]
 pub enum PluginHostRequest {
+    /// 独立只读选项请求，仅接收公开配置而不接收设备或协议句柄。
+    FormOptions {
+        /// 单调请求 ID。
+        id: u64,
+        /// 宿主 ABI 版本。
+        abi_version: u32,
+        /// 已签名表单声明的选项源 ID。
+        source_id: String,
+        /// 已脱敏的公开草稿。
+        values: Value,
+    },
+    /// 从模板实例派生隔离的模拟句柄，只复制静态配置，不继承连接状态。
+    SimulationCreate {
+        /// 单调请求 ID。
+        id: u64,
+        /// 宿主 ABI 版本。
+        abi_version: u32,
+        /// 已配置的模板实例句柄。
+        handle: u64,
+    },
+    /// 处理模拟会话事件；空帧列表表示忽略，不进行排队补发。
+    SimulationEvent {
+        /// 单调请求 ID。
+        id: u64,
+        /// 宿主 ABI 版本。
+        abi_version: u32,
+        /// 独立模拟句柄。
+        handle: u64,
+        /// 非线上控制事件或完整入站值。
+        event: PluginSimulationEvent,
+    },
     /// 获取协议定义。
     Describe {
         /// 单调请求 ID。
@@ -197,6 +243,34 @@ pub enum PluginHostRequest {
 impl std::fmt::Debug for PluginHostRequest {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::FormOptions { id, source_id, .. } => formatter
+                .debug_struct("FormOptions")
+                .field("id", id)
+                .field("source_id", source_id)
+                .field("values", &"[PRIVATE]")
+                .finish(),
+            Self::SimulationCreate {
+                id,
+                abi_version,
+                handle,
+            } => formatter
+                .debug_struct("SimulationCreate")
+                .field("id", id)
+                .field("abi_version", abi_version)
+                .field("handle", handle)
+                .finish(),
+            Self::SimulationEvent {
+                id,
+                abi_version,
+                handle,
+                event,
+            } => formatter
+                .debug_struct("SimulationEvent")
+                .field("id", id)
+                .field("abi_version", abi_version)
+                .field("handle", handle)
+                .field("event", event)
+                .finish(),
             Self::Describe { id, abi_version } => formatter
                 .debug_struct("Describe")
                 .field("id", id)
@@ -287,14 +361,17 @@ impl PluginHostRequest {
     #[must_use]
     pub const fn id(&self) -> u64 {
         match self {
-            Self::Describe { id, .. }
+            Self::FormOptions { id, .. }
+            | Self::Describe { id, .. }
             | Self::Create { id, .. }
             | Self::Destroy { id, .. }
             | Self::Encode { id, .. }
             | Self::Decode { id, .. }
             | Self::StreamCreate { id, .. }
             | Self::StreamPush { id, .. }
-            | Self::StreamDestroy { id, .. } => *id,
+            | Self::StreamDestroy { id, .. }
+            | Self::SimulationCreate { id, .. }
+            | Self::SimulationEvent { id, .. } => *id,
         }
     }
 
@@ -302,6 +379,7 @@ impl PluginHostRequest {
     #[must_use]
     pub const fn operation(&self) -> PluginOperation {
         match self {
+            Self::FormOptions { .. } => PluginOperation::FormOptions,
             Self::Describe { .. } => PluginOperation::Describe,
             Self::Create { .. } => PluginOperation::Create,
             Self::Destroy { .. } => PluginOperation::Destroy,
@@ -310,6 +388,8 @@ impl PluginHostRequest {
             Self::StreamCreate { .. } => PluginOperation::StreamCreate,
             Self::StreamPush { .. } => PluginOperation::StreamPush,
             Self::StreamDestroy { .. } => PluginOperation::StreamDestroy,
+            Self::SimulationCreate { .. } => PluginOperation::SimulationCreate,
+            Self::SimulationEvent { .. } => PluginOperation::SimulationEvent,
         }
     }
 }
@@ -430,8 +510,32 @@ fn validate_success_result(
         .as_object()
         .ok_or(PluginContractError::InvalidResponse)?;
     match operation {
+        PluginOperation::FormOptions => {
+            exact_object(object, &["options"])?;
+            let options = object
+                .get("options")
+                .and_then(Value::as_array)
+                .ok_or(PluginContractError::InvalidResponse)?;
+            if options.len() > 256 {
+                return Err(PluginContractError::InvalidResponse);
+            }
+            for option in options {
+                let option = option
+                    .as_object()
+                    .ok_or(PluginContractError::InvalidResponse)?;
+                exact_object(option, &["value", "label"])?;
+                let value = &option["value"];
+                if !(value.is_string() || value.is_number() || value.is_boolean())
+                    || option["label"]
+                        .as_str()
+                        .is_none_or(|label| label.len() > 256)
+                {
+                    return Err(PluginContractError::InvalidResponse);
+                }
+            }
+        }
         PluginOperation::Describe => exact_object(object, &["protocolDefinition"])?,
-        PluginOperation::Create => {
+        PluginOperation::Create | PluginOperation::SimulationCreate => {
             exact_object(object, &["handle"])?;
             unsigned_member(object, "handle")?;
         }
@@ -473,6 +577,32 @@ fn validate_success_result(
                     .is_none()
             }) {
                 return Err(PluginContractError::InvalidResponse);
+            }
+        }
+        PluginOperation::SimulationEvent => {
+            exact_object(object, &["framesBase64"])?;
+            let frames = object
+                .get("framesBase64")
+                .and_then(Value::as_array)
+                .ok_or(PluginContractError::InvalidResponse)?;
+            if frames.len() > MAX_SIMULATION_OUTPUT_FRAMES {
+                return Err(PluginContractError::InvalidResponse);
+            }
+            let mut total = 0usize;
+            for frame in frames {
+                let encoded = frame.as_str().ok_or(PluginContractError::InvalidResponse)?;
+                if encoded.len() > MAX_SIMULATION_OUTPUT_BYTES * 2 {
+                    return Err(PluginContractError::InvalidResponse);
+                }
+                let bytes = STANDARD
+                    .decode(encoded)
+                    .map_err(|_| PluginContractError::InvalidResponse)?;
+                total = total
+                    .checked_add(bytes.len())
+                    .ok_or(PluginContractError::InvalidResponse)?;
+                if bytes.is_empty() || total > MAX_SIMULATION_OUTPUT_BYTES {
+                    return Err(PluginContractError::InvalidResponse);
+                }
             }
         }
     }

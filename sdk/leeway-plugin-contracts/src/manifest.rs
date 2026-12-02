@@ -17,6 +17,9 @@ pub struct PluginManifest {
     pub plugin_id: String,
     /// 用户可见插件名称。
     pub name: String,
+    /// 插件介绍；旧清单可以省略。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
     /// 插件版本。
     pub version: String,
     /// 发布者名称。
@@ -31,10 +34,16 @@ pub struct PluginManifest {
     pub library: String,
     /// Bundle 内协议定义相对路径。
     pub protocol_file: String,
+    /// Bundle 内原始协议说明相对路径；旧插件可以省略。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol_document_file: Option<String>,
     /// Bundle 内默认场景相对路径。
     pub scenario_file: String,
     /// Bundle 内配置模型相对路径。
     pub configuration_file: String,
+    /// 可选受签名保护的声明式 UI Schema 路径；旧插件不声明。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_file: Option<String>,
     /// 支持的 CPU 架构。
     pub architectures: Vec<String>,
     /// Bundle 固定文件摘要。
@@ -49,8 +58,14 @@ pub struct PluginFileHashes {
     pub library_sha256: String,
     /// 协议定义 SHA-256。
     pub protocol_sha256: String,
+    /// 原始协议说明 SHA-256；旧插件可以省略。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocol_document_sha256: Option<String>,
     /// 默认场景 SHA-256。
     pub scenario_sha256: String,
     /// 配置模型 SHA-256。
     pub configuration_sha256: String,
+    /// UI Schema 摘要；与 uiFile 必须同时存在。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_sha256: Option<String>,
 }

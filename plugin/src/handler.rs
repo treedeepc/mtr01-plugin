@@ -15,7 +15,7 @@ use leeway_protocol_plugin_contracts::{
 };
 use serde_json::json;
 
-const CONFIGURATION_KEY: &str = "cmacKey";
+use crate::configuration::{ConfigurationError, cmac_key};
 
 struct Instance {
     adapter: Mtr01Adapter,
@@ -108,44 +108,36 @@ impl Mtr01PluginHandler {
             PluginHostRequest::StreamDestroy { stream_handle, .. } => {
                 self.stream_destroy(id, *stream_handle)
             }
+            // MTR01 使用已签名的声明式场景，不伪造原生模拟动作或动态选项能力。
+            PluginHostRequest::SimulationCreate { .. }
+            | PluginHostRequest::SimulationEvent { .. }
+            | PluginHostRequest::FormOptions { .. } => {
+                configured_failure(id, PluginWireErrorCode::InvalidRequest, "$.op")
+            }
         };
         Ok(response)
     }
 
     fn create(&self, id: u64, config: &BTreeMap<String, PluginWireValue>) -> PluginHostResponse {
-        if !config.contains_key(CONFIGURATION_KEY) {
-            return configured_failure(
-                id,
-                PluginWireErrorCode::ConfigurationRequired,
-                "$.config.cmacKey",
-            );
-        }
-        if config.len() != 1 {
-            return configured_failure(id, PluginWireErrorCode::ConfigurationInvalid, "$.config");
-        }
-        let Some(PluginWireValue::Bytes { base64 }) = config.get(CONFIGURATION_KEY) else {
-            return configured_failure(
-                id,
-                PluginWireErrorCode::ConfigurationInvalid,
-                "$.config.cmacKey",
-            );
+        let key = match cmac_key(config) {
+            Ok(key) => key,
+            Err(ConfigurationError::Required) => {
+                return configured_failure(
+                    id,
+                    PluginWireErrorCode::ConfigurationRequired,
+                    "$.config.cmacKey",
+                );
+            }
+            Err(ConfigurationError::Invalid) => {
+                return configured_failure(
+                    id,
+                    PluginWireErrorCode::ConfigurationInvalid,
+                    "$.config",
+                );
+            }
         };
-        let Ok(bytes) = STANDARD.decode(base64) else {
-            return configured_failure(
-                id,
-                PluginWireErrorCode::ConfigurationInvalid,
-                "$.config.cmacKey",
-            );
-        };
-        let Ok(mut key) = <[u8; 16]>::try_from(bytes) else {
-            return configured_failure(
-                id,
-                PluginWireErrorCode::ConfigurationInvalid,
-                "$.config.cmacKey",
-            );
-        };
-        let adapter = Mtr01Adapter::new(key);
-        key.fill(0);
+        let adapter = Mtr01Adapter::new(*key);
+        drop(key);
         let mut state = match self.state.lock() {
             Ok(state) => state,
             Err(_) => return internal_failure(id),
@@ -316,7 +308,10 @@ fn abi_version(request: &PluginHostRequest) -> u32 {
         | PluginHostRequest::Decode { abi_version, .. }
         | PluginHostRequest::StreamCreate { abi_version, .. }
         | PluginHostRequest::StreamPush { abi_version, .. }
-        | PluginHostRequest::StreamDestroy { abi_version, .. } => *abi_version,
+        | PluginHostRequest::StreamDestroy { abi_version, .. }
+        | PluginHostRequest::SimulationCreate { abi_version, .. }
+        | PluginHostRequest::SimulationEvent { abi_version, .. }
+        | PluginHostRequest::FormOptions { abi_version, .. } => *abi_version,
     }
 }
 

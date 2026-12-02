@@ -9,7 +9,13 @@
 mod configuration;
 mod descriptor;
 mod error;
+mod form;
+mod form_migration;
+mod form_schema;
+mod form_values;
 mod manifest;
+mod simulation;
+mod ui;
 mod wire;
 
 pub use configuration::{
@@ -17,12 +23,24 @@ pub use configuration::{
     PluginConfigurationSchema, PluginFieldEncoding, PluginFieldType,
 };
 pub use descriptor::{
-    PluginBleProfile, PluginFieldEndianness, PluginFixedLayoutField, PluginFramingDescriptor,
-    PluginMessageDescriptor, PluginMessagePayload, PluginProtocolDescriptor,
+    PluginBleProfile, PluginDecodedField, PluginFieldEndianness, PluginFixedLayoutField,
+    PluginFixedLayoutValueField, PluginFramingDescriptor, PluginMessageDescriptor,
+    PluginMessagePayload, PluginProtocolDescriptor, PluginRepeatedFieldInput,
+    PluginRepeatedGroupDescriptor, PluginRepeatedGroupField, PluginRepeatedGroupFieldKind,
 };
 pub use error::PluginContractError;
+pub use form::{
+    MAX_PLUGIN_FORM_BYTES, MAX_PLUGIN_FORM_NODES, PluginFormDefinition, PluginFormError,
+    PluginFormFieldState, PluginFormIssue, PluginFormOption, PluginFormResource,
+};
 pub use manifest::{PluginFileHashes, PluginManifest};
+pub use simulation::{
+    MAX_SIMULATION_OUTPUT_BYTES, MAX_SIMULATION_OUTPUT_FRAMES, PluginSimulationAction,
+    PluginSimulationDescriptor, PluginSimulationEvent,
+};
 pub use wire::{
     PluginHostRequest, PluginHostResponse, PluginOperation, PluginWireError, PluginWireErrorCode,
     PluginWireValue,
 };
+
+pub use ui::{PluginUiDefinition, PluginUiError};

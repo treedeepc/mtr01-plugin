@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "pluginId": "com.leeway.mtr01",
   "name": "MTR01 Protocol Plugin",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "publisher": "Leeway",
   "abiVersion": 1,
   "protocolId": "mtr01-protocol",
@@ -12,11 +12,17 @@
   "protocolDocumentFile": "Contents/Resources/protocol.md",
   "scenarioFile": "Contents/Resources/scenario.json",
   "configurationFile": "Contents/Resources/configuration.json",
-  "architectures": ["arm64", "x86_64"],
+  "architectures": [
+    "arm64",
+    "x86_64"
+  ],
   "files": {
     "librarySha256": "0000000000000000000000000000000000000000000000000000000000000000",
     "protocolSha256": "3bd68cbc80a03dcdf284a4696bdad20600cc40d8b4740fdef520dd2d536bfe29",
     "scenarioSha256": "02068f0b5f5abd85c8ddf6c30f8e9dd5f74073e13865703cc76ff2e9a83a3605",
-    "configurationSha256": "311a68c72b9f15795dabd391a4ff0e607786e72760b24be0c6be018aa3d1ed35"
-  }
+    "configurationSha256": "e95580de54714df9891686f1765f19e3f839c427e3c1b4364777469356dd691a",
+    "uiSha256": "760fb8e73bb0e651054bdc6042df66ad0a572026e1842eb2dfb8c97c0c149abe",
+    "protocolDocumentSha256": "74bfc50c1c0d8ab990bff1b49a24707b573052384b939e129a4a3b0dacb7caeb"
+  },
+  "uiFile": "Contents/Resources/ui.json"
 }

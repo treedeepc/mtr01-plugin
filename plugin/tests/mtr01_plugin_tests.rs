@@ -507,7 +507,7 @@ fn rejects_wrong_abi_and_unknown_handle_as_recoverable_errors() {
 fn example_bundle_metadata_matches_runtime_contract() {
     let manifest: Value = serde_json::from_str(BUNDLE_MANIFEST).expect("manifest JSON");
     assert_eq!(manifest["pluginId"], "com.leeway.mtr01");
-    assert_eq!(manifest["version"], "1.0.1");
+    assert_eq!(manifest["version"], "1.0.2");
     assert_eq!(manifest["abiVersion"], 1);
     assert_eq!(manifest["protocolId"], "mtr01-protocol");
     assert_eq!(manifest["protocolVersion"], "1.5.1");
@@ -655,7 +655,7 @@ fn example_bundle_metadata_matches_runtime_contract() {
     assert_eq!(configuration["fields"][0]["type"], "secretBytes");
     assert_eq!(configuration["fields"][0]["encoding"], "hex");
     assert_eq!(configuration["fields"][0]["length"], 16);
-    assert_eq!(configuration["fields"][0]["required"], true);
+    assert_eq!(configuration["fields"][0]["required"], false);
     assert_eq!(configuration["fields"][0]["label"], "AES-CMAC key");
     assert_eq!(
         configuration["fields"][0]["localizedLabels"]["zh-Hans"],

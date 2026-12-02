@@ -1,0 +1,37 @@
+{
+  "schemaVersion": 1,
+  "controlLayout": {
+    "type": "form",
+    "formRef": "configForm"
+  },
+  "configForm": {
+    "schemaVersion": 1,
+    "configVersion": 1,
+    "dataSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cmacKey": {
+          "type": "string",
+          "minLength": 32,
+          "maxLength": 32,
+          "pattern": "^[0-9a-fA-F]{32}$"
+        }
+      }
+    },
+    "fields": [
+      {
+        "path": "/cmacKey",
+        "component": "password",
+        "secret": true,
+        "label": "AES-CMAC key",
+        "help": {
+          "key": "plugin.mtr01.cmac_key_help",
+          "fallback": "输入 32 位十六进制密钥；空白保留现有值。清除本表单密钥会回退到旧版配置中的密钥，不会删除旧密钥。 / Enter a 32-digit hex key. Blank keeps the current key. Clearing this Form value falls back to the legacy key without deleting it."
+        }
+      }
+    ],
+    "savePolicy": "explicit",
+    "applyPolicy": "immediate"
+  }
+}

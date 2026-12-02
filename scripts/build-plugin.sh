@@ -97,7 +97,7 @@ protocol_document_relative="Contents/Resources/protocol.md"
 require_file "${info_plist}"
 require_file "${manifest}"
 require_file "${protocol_document_source}"
-for resource in protocol.json scenario.json configuration.json; do
+for resource in protocol.json scenario.json configuration.json ui.json; do
     require_file "${bundle_source}/Contents/Resources/${resource}"
 done
 
@@ -113,7 +113,8 @@ for json_file in \
     plugin.json \
     protocol.json \
     scenario.json \
-    configuration.json
+    configuration.json \
+    ui.json
 do
     if ! jq empty \
         "${bundle_source}/Contents/Resources/${json_file}" \
@@ -137,6 +138,8 @@ if ! jq -e '
     and .protocolDocumentFile == "Contents/Resources/protocol.md"
     and .scenarioFile == "Contents/Resources/scenario.json"
     and .configurationFile == "Contents/Resources/configuration.json"
+    and .uiFile == "Contents/Resources/ui.json"
+    and (.files.uiSha256 | test("^[0-9a-f]{64}$"))
     and (.architectures | length) >= 1
     and .files.librarySha256 ==
         "0000000000000000000000000000000000000000000000000000000000000000"
@@ -212,13 +215,45 @@ add_check scenario_definition "Scenario definition is valid."
 if ! jq -e '
     .schemaVersion == 1
     and (.fields | type) == "array"
-    and (.fields | length) <= 8
+    and (.fields | length) == 1
+    and .fields[0].id == "cmacKey"
+    and .fields[0].type == "secretBytes"
+    and .fields[0].encoding == "hex"
+    and .fields[0].length == 16
+    and .fields[0].required == false
 ' "${bundle_source}/Contents/Resources/configuration.json" \
     >/dev/null 2>&1
 then
     fail template_invalid 4 "Plugin configuration schema is invalid."
 fi
 add_check configuration_schema "Configuration schema is valid."
+
+# MTR01 只有 CMAC 处理器配置；协议输入触发的 deviceFunctions 不可伪装成按钮。
+if [[ -L "${bundle_source}/Contents/Resources/ui.json" ]] ||
+    ! jq -e '
+        .schemaVersion == 1
+        and .controlLayout == {"type":"form","formRef":"configForm"}
+        and .configForm.schemaVersion == 1
+        and .configForm.configVersion == 1
+        and .configForm.savePolicy == "explicit"
+        and .configForm.applyPolicy == "immediate"
+        and .configForm.dataSchema.type == "object"
+        and .configForm.dataSchema.additionalProperties == false
+        and (.configForm.dataSchema.properties | keys) == ["cmacKey"]
+        and .configForm.dataSchema.properties.cmacKey.type == "string"
+        and .configForm.dataSchema.properties.cmacKey.minLength == 32
+        and .configForm.dataSchema.properties.cmacKey.maxLength == 32
+        and .configForm.dataSchema.properties.cmacKey.pattern == "^[0-9a-fA-F]{32}$"
+        and ((.configForm.dataSchema.required // []) | length) == 0
+        and (.configForm.fields | length) == 1
+        and .configForm.fields[0].path == "/cmacKey"
+        and .configForm.fields[0].component == "password"
+        and .configForm.fields[0].secret == true
+    ' "${bundle_source}/Contents/Resources/ui.json" >/dev/null 2>&1
+then
+    fail template_invalid 4 "MTR01 UI must declare only the supported CMAC Form."
+fi
+add_check ui_definition "Signed UI declares the supported CMAC Form without synthetic actions."
 
 while IFS=$'\t' read -r relative expected; do
     actual="$(file_hash "${bundle_source}/${relative}")"
@@ -233,7 +268,8 @@ done < <(
             [
                 "Contents/Resources/configuration.json",
                 .files.configurationSha256
-            ]
+            ],
+            ["Contents/Resources/ui.json", .files.uiSha256]
         ][]
         | @tsv
     ' "${manifest}"
@@ -406,12 +442,15 @@ manifest_tmp="$(
 jq \
     --arg library "${final_library_hash}" \
     --arg protocol_document "${protocol_document_hash}" \
+    --arg ui "$(file_hash "${output_root}/Contents/Resources/ui.json")" \
     --argjson architectures "${architectures}" \
     '
         .architectures = $architectures
         | .files.librarySha256 = $library
         | .protocolDocumentFile = "Contents/Resources/protocol.md"
         | .files.protocolDocumentSha256 = $protocol_document
+        | .uiFile = "Contents/Resources/ui.json"
+        | .files.uiSha256 = $ui
     ' \
     "${output_root}/Contents/Resources/plugin.json" >"${manifest_tmp}"
 mv "${manifest_tmp}" "${output_root}/Contents/Resources/plugin.json"
@@ -440,6 +479,25 @@ if [[ ! -f "${code_resources}" ]] ||
         /usr/bin/grep -Fq "\"MacOS/${library_basename}\" =>"
 then
     fail signature_failed 4 "CodeResources does not seal the nested dylib."
+fi
+# 验证 UI 的实际 SHA-256 seal，拒绝可选或省略资源；仅有 manifest 哈希不足以证明签名覆盖。
+if ! python3 - "${code_resources}" "${output_root}/Contents/Resources/ui.json" <<'PY'
+import hashlib
+import plistlib
+import sys
+from pathlib import Path
+
+with Path(sys.argv[1]).open("rb") as stream:
+    resources = plistlib.load(stream)
+entry = resources.get("files2", {}).get("Resources/ui.json")
+digest = hashlib.sha256(Path(sys.argv[2]).read_bytes()).digest()
+if not isinstance(entry, dict) or entry.get("hash2") != digest:
+    raise SystemExit(1)
+if entry.get("optional") or entry.get("omit"):
+    raise SystemExit(1)
+PY
+then
+    fail signature_failed 4 "CodeResources does not seal the UI resource with SHA-256."
 fi
 
 bundle_details="$(

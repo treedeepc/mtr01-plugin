@@ -6,6 +6,7 @@
 
 #![deny(unsafe_code)]
 
+mod configuration;
 mod handler;
 
 #[allow(unsafe_code)]

@@ -48,10 +48,12 @@ jq \
         file_hash \
             "${temporary_source}/bundle/Contents/Resources/configuration.json"
     )" \
+    --arg ui "$(file_hash "${temporary_source}/bundle/Contents/Resources/ui.json")" \
     '
         .files.protocolSha256 = $protocol
         | .files.scenarioSha256 = $scenario
         | .files.configurationSha256 = $configuration
+        | .files.uiSha256 = $ui
     ' \
     "${manifest}" >"${manifest_tmp}"
 mv "${manifest_tmp}" "${manifest}"
